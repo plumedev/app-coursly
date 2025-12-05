@@ -149,13 +149,24 @@
 
                 <!-- Mode courses : Liste non éditable avec coches -->
                 <template v-else>
-                  <div class="d-flex align-center justify-space-between mb-4">
+                  <div class="d-flex align-center justify-space-between mb-4 flex-wrap gap-2">
                     <v-card-subtitle class="text-h6 font-weight-bold pa-0">
                       🛍️ Produits à récupérer
                     </v-card-subtitle>
-                    <v-chip v-if="uncheckedItems.length > 0" color="primary" size="large" variant="flat">
-                      {{ uncheckedItems.length }}
-                    </v-chip>
+                    <div class="d-flex align-center gap-2">
+                      <v-chip v-if="uncheckedItems.length > 0" color="primary" size="large" variant="flat">
+                        {{ uncheckedItems.length }}
+                      </v-chip>
+                      <v-btn v-if="!isCategorized && uncheckedItems.length > 0" color="secondary" variant="flat"
+                        size="default" :prepend-icon="mdiTagMultiple" @click="handleCategorize"
+                        :loading="isCategorizing" rounded="lg">
+                        Catégoriser
+                      </v-btn>
+                      <v-btn v-if="isCategorized" color="secondary" variant="outlined" size="default"
+                        :prepend-icon="mdiFormatListBulleted" @click="handleUncategorize" rounded="lg">
+                        Vue normale
+                      </v-btn>
+                    </div>
                   </div>
 
                   <v-progress-linear v-if="isLoading" indeterminate color="primary" class="mb-4 rounded-lg"
@@ -165,13 +176,65 @@
                     {{ errorMessage }}
                   </v-alert>
 
+                  <v-alert v-if="isCategorizationError" type="error" variant="tonal" class="mb-4 rounded-lg">
+                    Erreur lors de la catégorisation : {{ categorizationErrorMessage }}
+                  </v-alert>
+
+                  <v-progress-linear v-if="isCategorizing" indeterminate color="secondary" class="mb-4 rounded-lg"
+                    height="4" />
+
                   <v-alert v-if="!isLoading && uncheckedItems.length === 0 && checkedItems.length === 0" type="info"
                     variant="tonal" class="mb-4 rounded-lg">
                     Aucun produit dans la liste.
                   </v-alert>
 
-                  <!-- Liste des produits non récupérés -->
-                  <div v-if="uncheckedItems.length > 0" class="mb-4">
+                  <!-- Affichage catégorisé par zones -->
+                  <template v-if="isCategorized && categorizedUncheckedItems">
+                    <div v-for="zone in SHOPPING_ZONES" :key="zone" class="mb-6">
+                      <template
+                        v-if="categorizedUncheckedItems && categorizedUncheckedItems[zone] && categorizedUncheckedItems[zone].length > 0">
+                        <!-- En-tête de zone -->
+                        <v-card variant="outlined" class="mb-3 pa-3 rounded-lg"
+                          style="background-color: rgba(var(--v-theme-secondary), 0.1); border-color: rgba(var(--v-theme-secondary), 0.3);">
+                          <div class="d-flex align-center justify-space-between">
+                            <v-card-subtitle class="text-h6 font-weight-bold pa-0">
+                              🏷️ {{ zone }}
+                            </v-card-subtitle>
+                            <v-chip color="secondary" size="small" variant="flat">
+                              {{ categorizedUncheckedItems[zone]?.length || 0 }}
+                            </v-chip>
+                          </div>
+                        </v-card>
+
+                        <!-- Produits de cette zone -->
+                        <div class="ml-4">
+                          <v-card v-for="item in (categorizedUncheckedItems[zone] || [])" :key="item.id"
+                            class="mb-2 pa-4 rounded-lg" variant="outlined" style="transition: all 0.2s ease;">
+                            <div class="d-flex align-center">
+                              <v-checkbox :model-value="item.checked || false"
+                                @update:model-value="handleToggleChecked(item.id, $event)" color="primary" hide-details
+                                class="mr-4" />
+                              <div class="flex-grow-1">
+                                <div class="text-h6 font-weight-bold mb-1">
+                                  {{ item.name }}
+                                </div>
+                                <div class="text-body-2 text-medium-emphasis">
+                                  {{ formatQuantity(item) }}
+                                </div>
+                                <div v-if="item.comment" class="text-body-2 text-medium-emphasis mt-1"
+                                  style="font-style: italic;">
+                                  💬 {{ item.comment }}
+                                </div>
+                              </div>
+                            </div>
+                          </v-card>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+
+                  <!-- Liste normale des produits non récupérés -->
+                  <div v-else-if="uncheckedItems.length > 0" class="mb-4">
                     <v-card v-for="item in uncheckedItems" :key="item.id" class="mb-3 pa-4 rounded-lg"
                       variant="outlined" style="transition: all 0.2s ease;">
                       <div class="d-flex align-center">
@@ -338,7 +401,9 @@ import {
   mdiCart,
   mdiStop,
   mdiWeatherSunny,
-  mdiWeatherNight
+  mdiWeatherNight,
+  mdiTagMultiple,
+  mdiFormatListBulleted
 } from '@mdi/js'
 import { useDeleteShoppingList } from '@/composables/shopping/useDeleteShoppingList'
 import type {
@@ -352,11 +417,14 @@ import { useUpdateShoppingItem } from '@/composables/shopping/useUpdateShoppingI
 import { useDeleteShoppingItem } from '@/composables/shopping/useDeleteShoppingItem'
 import { useShoppingMode } from '@/composables/shopping/useShoppingMode'
 import { useToggleItemChecked } from '@/composables/shopping/useToggleItemChecked'
+import { useCategorizeShoppingItems } from '@/composables/shopping/useCategorizeShoppingItems'
 import { useAppTheme } from '@/composables/useTheme'
 import { useUnitStore } from '@/stores/unitStore'
 import { useShoppingListStore } from '@/stores/shoppingListStore'
 import { useSubscribeToShoppingLists } from '@/composables/shopping/useSubscribeToShoppingLists'
 import ShoppingListNavbar from '@/components/ShoppingListNavbar.vue'
+import type { IItemsByZone } from '@/interfaces/ICategory'
+import { SHOPPING_ZONES } from '@/interfaces/ICategory'
 
 // Thème
 const { isDark, toggleTheme } = useAppTheme()
@@ -465,9 +533,20 @@ const {
   doRequest: toggleChecked
 } = useToggleItemChecked()
 
+const {
+  categorizeItems,
+  itemsByZone,
+  isLoading: isCategorizing,
+  isError: isCategorizationError,
+  errorMessage: categorizationErrorMessage
+} = useCategorizeShoppingItems()
+
 const isTogglingMode = ref(false)
 
 const deletingId = ref<string | null>(null)
+
+// État pour savoir si on affiche en mode catégorisé
+const isCategorized = ref(false)
 
 // Computed pour séparer les items récupérés et non récupérés
 const uncheckedItems = computed(() => {
@@ -483,6 +562,46 @@ const checkedItems = computed(() => {
       // Trier par updatedAt décroissant pour que les plus récemment cochés soient en haut
       return b.updatedAt.getTime() - a.updatedAt.getTime()
     })
+})
+
+// Computed pour obtenir les items groupés par zone (seulement les non cochés)
+const categorizedUncheckedItems = computed(() => {
+  if (!isCategorized.value || !itemsByZone.value) {
+    return null
+  }
+
+  const result = {} as IItemsByZone
+  SHOPPING_ZONES.forEach((zone) => {
+    const itemsInZone = itemsByZone.value?.[zone] || []
+    result[zone] = itemsInZone.filter((item: IShoppingItem) => !item.checked)
+  })
+
+  return result
+})
+
+// Fonction pour gérer la catégorisation
+const handleCategorize = async () => {
+  if (!uncheckedItems.value || uncheckedItems.value.length === 0) {
+    return
+  }
+
+  try {
+    await categorizeItems(uncheckedItems.value)
+    isCategorized.value = true
+  } catch (error) {
+    console.error('Erreur lors de la catégorisation:', error)
+    // L'erreur est déjà gérée par le composable
+  }
+}
+
+// Fonction pour revenir à l'affichage normal
+const handleUncategorize = () => {
+  isCategorized.value = false
+}
+
+// Réinitialiser le mode catégorisé quand on change de liste ou quand les items changent
+watch([activeListId, items], () => {
+  isCategorized.value = false
 })
 
 // Règles de validation

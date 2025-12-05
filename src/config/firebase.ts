@@ -1,5 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { getFirestore } from 'firebase/firestore'
+import { getAI } from 'firebase/ai'
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -32,5 +34,23 @@ const app = initializeApp(firebaseConfig)
 
 // Initialisation de Firestore
 export const db = getFirestore(app)
+
+// Initialisation de Firebase App Check (si la clé reCAPTCHA est configurée)
+if (import.meta.env.VITE_RECAPTCHA_SITE_KEY) {
+  try {
+    const appCheck = initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(import.meta.env.VITE_RECAPTCHA_SITE_KEY),
+      isTokenAutoRefreshEnabled: true
+    })
+    console.log('✅ Firebase App Check initialisé')
+  } catch (error) {
+    console.warn('⚠️ Erreur lors de l\'initialisation d\'App Check:', error)
+  }
+} else {
+  console.warn('⚠️ VITE_RECAPTCHA_SITE_KEY non définie. App Check non initialisé.')
+}
+
+// Initialisation de Firebase AI Logic
+export const ai = getAI(app)
 
 export default app
